@@ -21,7 +21,12 @@ const image = process.env.ASA_TEST_ALGOD_IMAGE ?? 'algorand/algod:latest'
 const token = 'a'.repeat(64)
 const quantity = 1_000_199n
 
-test('ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 }, async (suite) => {
+test('ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) => runIsolatedAvm(suite))
+test('secp256k1 leakage executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) =>
+  runIsolatedAvm(suite, true),
+)
+
+async function runIsolatedAvm(suite, secp256k1Only = false) {
   const directory = mkdtempSync(resolve(tmpdir(), 'leakswap-asa-avm-'))
   const container = `leakswap-asa-${randomUUID()}`
   let started = false
@@ -148,6 +153,180 @@ test('ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 
     }
     async function params(fee = 1000n) {
       return { ...(await algod.getTransactionParams().do()), flatFee: true, fee }
+    }
+    if (secp256k1Only) {
+      const sharedRequire = createRequire(resolve('../../../leakswap-utils/package.json'))
+      const {
+        generateSecp256k1KeyPair,
+        getSecp256k1PublicKey,
+        secp256k1SettlementDigest,
+        leakySignSecp256k1,
+        scalarSignSecp256k1,
+        extractScalarFromLeakySecp256k1Signature,
+      } = sharedRequire('./dist/secp256k1.js')
+      const { secp256k1 } = sharedRequire('@noble/curves/secp256k1')
+      const { bytesToNumberBE, numberToBytesBE } = sharedRequire('@noble/curves/abstract/utils')
+      const native = compile('smart_contracts/leak_swap_secp256k1/contract.algo.ts', 'secp-native', 'LeakSwapSecp256k1')
+      const asa = compile(
+        'smart_contracts/leak_swap_asa_secp256k1/contract.algo.ts',
+        'secp-asa',
+        'AsaLeakSwapSecp256k1',
+      )
+      const originalNative = JSON.parse(readFileSync('smart_contracts/artifacts/leak_swap/LeakSwap.arc56.json', 'utf8'))
+      const methodShape = (artifact) =>
+        artifact.methods.map((method) => ({
+          name: method.name,
+          args: method.args.map((argument) => argument.type),
+          returns: method.returns.type,
+        }))
+      assert.deepEqual(native.state.schema, originalNative.state.schema)
+      assert.deepEqual(asa.state.schema, production.state.schema)
+      assert.deepEqual(methodShape(native), methodShape(originalNative))
+      assert.deepEqual(methodShape(asa), methodShape(production))
+      const first = generateSecp256k1KeyPair()
+      const second = generateSecp256k1KeyPair()
+      try {
+        async function create(publicKey = first.publicKey) {
+          const round = (await algod.status().do()).lastRound
+          const approval = new Uint8Array(Buffer.from(native.byteCode.approval, 'base64'))
+          const clear = new Uint8Array(Buffer.from(native.byteCode.clear, 'base64'))
+          const composer = new algosdk.AtomicTransactionComposer()
+          composer.addMethodCall({
+            appID: 0,
+            sender: dispenser.addr,
+            signer: algosdk.makeBasicAccountTransactionSigner(dispenser),
+            suggestedParams: await params(8000n),
+            approvalProgram: approval,
+            clearProgram: clear,
+            numGlobalInts: native.state.schema.global.ints,
+            numGlobalByteSlices: native.state.schema.global.bytes,
+            numLocalInts: 0,
+            numLocalByteSlices: 0,
+            extraPages: Math.max(0, Math.ceil((approval.length + clear.length) / 2048) - 1),
+            method: algosdk.ABIMethod.fromSignature('createApplication(byte[],account,byte[],uint64,uint64)void'),
+            methodArgs: [
+              publicKey,
+              algosdk.generateAccount().addr.toString(),
+              second.publicKey,
+              round + 1000n,
+              round + 2000n,
+            ],
+          })
+          const result = await composer.execute(algod, 4)
+          const appId = (await algod.pendingTransactionInformation(result.txIDs.at(-1)).do()).applicationIndex
+          assert.ok(appId)
+          return appId
+        }
+        async function verify(appId, signature, publicKey, funding = 0n) {
+          const composer = new algosdk.AtomicTransactionComposer()
+          if (funding > 0n) {
+            composer.addTransaction({
+              txn: algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+                sender: dispenser.addr,
+                receiver: algosdk.getApplicationAddress(appId),
+                amount: funding,
+                suggestedParams: await params(),
+              }),
+              signer: algosdk.makeBasicAccountTransactionSigner(dispenser),
+            })
+          }
+          composer.addMethodCall({
+            appID: appId,
+            sender: dispenser.addr,
+            signer: algosdk.makeBasicAccountTransactionSigner(dispenser),
+            suggestedParams: await params(8000n),
+            method: algosdk.ABIMethod.fromSignature('verifySignature(byte[],byte[])void'),
+            methodArgs: [signature, publicKey],
+          })
+          return composer.execute(algod, 4)
+        }
+        await suite.test(
+          'secp256k1 rejects invalid creation keys and verifies both low-s recovery branches on chain',
+          async () => {
+            await assert.rejects(create(first.publicKey.slice(1)), /logic eval error|assert failed/i)
+            await assert.rejects(create(new Uint8Array(64)), /logic eval error|assert failed/i)
+            await assert.rejects(create(second.publicKey), /logic eval error|assert failed/i)
+            const inverseSecond = secp256k1.Point.fromBytes(new Uint8Array([4, ...second.publicKey]))
+              .negate()
+              .toBytes(false)
+              .slice(1)
+            await assert.rejects(create(inverseSecond), /logic eval error|assert failed/i)
+            const appId = await create()
+            const otherAppId = await create()
+            const message = secp256k1SettlementDigest(algosdk.getApplicationAddress(appId).publicKey)
+            const order = secp256k1.Point.Fn.ORDER
+            const normalized = new Set()
+            for (let value = 1n; value <= 8n; value++) {
+              const privateKey = numberToBytesBE(value, 32)
+              const publicKey = getSecp256k1PublicKey(privateKey)
+              const signature = leakySignSecp256k1(message, privateKey)
+              const parsed = secp256k1.Signature.fromBytes(signature, 'compact')
+              normalized.add((bytesToNumberBE(message) + parsed.r * value) % order > order / 2n)
+              await verify(appId, signature, publicKey)
+              assert.deepEqual(extractScalarFromLeakySecp256k1Signature(signature, message, publicKey), privateKey)
+              privateKey.fill(0)
+            }
+            assert.equal(normalized.size, 2, 'Both signs of the recovered nonce must execute in the AVM')
+            const signature = leakySignSecp256k1(message, first.privateKey)
+            const parsed = secp256k1.Signature.fromBytes(signature, 'compact')
+            const highS = new secp256k1.Signature(parsed.r, order - parsed.s).toBytes('compact')
+            for (const invalid of [
+              signature.slice(1),
+              new Uint8Array(64),
+              highS,
+              scalarSignSecp256k1(message, first.privateKey),
+            ]) {
+              await assert.rejects(verify(appId, invalid, first.publicKey), /logic eval error|assert failed/i)
+            }
+            await assert.rejects(verify(appId, signature, second.publicKey), /logic eval error|assert failed/i)
+            await assert.rejects(verify(appId, signature, first.publicKey.slice(1)), /logic eval error|assert failed/i)
+            await assert.rejects(verify(otherAppId, signature, first.publicKey), /logic eval error|assert failed/i)
+            await algod.getApplicationByID(appId).do()
+          },
+        )
+        await suite.test(
+          'secp256k1 AVM rejection rolls back a preceding payment and permits a valid retry',
+          async () => {
+            const appId = await create()
+            const address = algosdk.getApplicationAddress(appId)
+            const message = secp256k1SettlementDigest(address.publicKey)
+            const signature = leakySignSecp256k1(message, first.privateKey)
+            const funding = 200_000n
+            await verify(appId, signature, first.publicKey, funding)
+            async function snapshot() {
+              const escrow = await algod.accountInformation(address).do()
+              const sender = await algod.accountInformation(dispenser.addr).do()
+              const application = await algod.getApplicationByID(appId).do()
+              application.params.globalState?.sort((first, second) => Buffer.compare(first.key, second.key))
+              return {
+                application,
+                escrowBalance: escrow.amount,
+                escrowMinimum: escrow.minBalance,
+                senderBalance: sender.amount,
+                senderMinimum: sender.minBalance,
+              }
+            }
+            const before = await snapshot()
+            const parsed = secp256k1.Signature.fromBytes(signature, 'compact')
+            const highS = new secp256k1.Signature(parsed.r, secp256k1.Point.Fn.ORDER - parsed.s).toBytes('compact')
+            await assert.rejects(verify(appId, highS, first.publicKey, funding), /logic eval error|assert failed/i)
+            assert.deepEqual(
+              await snapshot(),
+              before,
+              'Rejected group must change neither balances nor application state',
+            )
+            await verify(appId, signature, first.publicKey, funding)
+            const after = await snapshot()
+            assert.deepEqual(after.application, before.application)
+            assert.equal(after.escrowBalance, before.escrowBalance + funding)
+            assert.equal(after.senderBalance, before.senderBalance - funding - 9000n)
+          },
+        )
+      } finally {
+        first.privateKey.fill(0)
+        second.privateKey.fill(0)
+      }
+      return
     }
     async function setup(deposited = quantity) {
       const ali = algosdk.generateAccount()
@@ -640,4 +819,4 @@ test('ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 
     if (started) execFileSync('docker', ['rm', '--force', '--volumes', container], { stdio: 'pipe' })
     rmSync(directory, { recursive: true, force: true })
   }
-})
+}

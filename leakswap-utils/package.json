@@ -52,6 +52,7 @@
   },
   "dependencies": {
     "@noble/curves": "^1.9.6",
+    "@scure/base": "^1.2.6",
     "js-sha3": "^0.9.3"
   }
 }

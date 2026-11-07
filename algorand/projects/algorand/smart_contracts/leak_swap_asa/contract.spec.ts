@@ -65,6 +65,21 @@ describe('curated ASA escrow', () => {
     return { contract, app, ali, xin, asset, aliSecret, xinSecret, treasury, sponsor }
   }
 
+  function markReady(state: ReturnType<typeof fixture>, attack = '') {
+    const payment = ctx.any.txn.payment({
+      sender: state.sponsor,
+      receiver: state.ali,
+      amount: attack === 'amount' ? 1 : 102_000,
+      fee: 0,
+      closeRemainderTo: Global.zeroAddress,
+    })
+    const call = ctx.any.txn.applicationCall({
+      appId: state.contract,
+      sender: attack === 'caller' ? state.xin : state.ali,
+    })
+    return ctx.txn.createScope([payment, call], 1).execute(() => state.contract.setReady(payment))
+  }
+
   function settle(
     state: ReturnType<typeof fixture>,
     method: 'claim' | 'refund' | 'punish',
@@ -153,13 +168,33 @@ describe('curated ASA escrow', () => {
     ).toThrow('Escrow is already initialized')
   })
 
+  for (const attack of ['caller', 'amount', 'late', 'repeated']) {
+    it(`readiness rejects ${attack} without changing its state`, () => {
+      const state = fixture()
+      if (attack === 'late') ctx.ledger.patchGlobalData({ round: 1001 })
+      if (attack === 'repeated') markReady(state)
+      const before = state.contract.aliReady.value
+      const reason =
+        attack === 'caller'
+          ? 'Wrong settlement sender'
+          : attack === 'amount'
+            ? 'Invalid readiness funding'
+            : attack === 'late'
+              ? 'Readiness deadline passed'
+              : 'Escrow is already ready'
+      expect(() => markReady(state, attack)).toThrowError(new Error(reason))
+      expect(state.contract.aliReady.value).toBe(before)
+    })
+  }
+
   for (const ready of [false, true]) {
     for (const round of [999, 1000, 1001, 1999, 2000, 2001]) {
       for (const method of ['claim', 'refund', 'punish'] as const) {
         it(`${method} round=${round}, ready=${ready}`, () => {
           const state = fixture()
-          state.contract.aliReady.value = ready
+          if (ready) markReady(state)
           ctx.ledger.patchGlobalData({ round })
+          expect(state.contract.getContractState()).toEqual(round >= 2000 ? 3 : round > 1000 ? 2 : ready ? 1 : 0)
           const allowed =
             method === 'claim'
               ? (ready || round > 1000) && round < 2000
