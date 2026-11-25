@@ -3,19 +3,24 @@ import { base32, base64url, base64urlnopad } from '@scure/base';
 import { bytesToHex } from '@noble/curves/abstract/utils';
 import { requireCuratedAsset } from './algorandAssets';
 
-// Chain-neutral handshake core shared by the Monero and Bitcoin swap handshakes.
-// Each chain module supplies only its schema, signing domain and signature scheme.
-
+// Chain-neutral handshake core; each chain module adds its schema, domain and signatures.
 export type SwapChain = 'XMR' | 'BTC';
 export type HandshakeLinkKind = 'invite' | 'accept';
+export interface CapsuleFormat {
+  prefix: string;
+  kinds: readonly string[];
+  padded: boolean;
+}
 
 export const HANDSHAKE_LIMIT = 12000;
 export const ALGORAND_ADDRESS = /^[A-Z2-7]{58}$/;
 export const HEX32 = /^[0-9a-f]{64}$/;
-const ALGORAND_GENESIS = {
-  mainnet: 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=',
-  testnet: 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=',
-} as const;
+const GENESIS: Record<string, 'mainnet' | 'testnet'> = {
+  'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=': 'mainnet',
+  'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=': 'testnet',
+};
+const utf8 = (value: string) => new TextEncoder().encode(value);
+const int = (value: unknown): value is number => Number.isSafeInteger(value);
 
 export function exactFields(
   value: unknown,
@@ -31,63 +36,48 @@ export function exactFields(
     throw new Error(message);
 }
 
-export function isQuantity(value: unknown, maximum = 0xffffffffffffffffn): value is string {
-  return typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= maximum;
-}
-
-export function isGenesisHash(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(value);
-}
-
-// Public Algorand networks that may carry curated ASA swaps; LocalNet returns null.
-export function algorandNetworkOf(genesisHash: string): 'mainnet' | 'testnet' | null {
-  return genesisHash === ALGORAND_GENESIS.mainnet
-    ? 'mainnet'
-    : genesisHash === ALGORAND_GENESIS.testnet
-      ? 'testnet'
-      : null;
-}
+export const isQuantity = (value: unknown, maximum = 0xffffffffffffffffn): value is string =>
+  typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= maximum;
+export const isGenesisHash = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(value);
+// Public networks that may carry curated ASA swaps; LocalNet returns null.
+export const algorandNetworkOf = (genesisHash: string) => GENESIS[genesisHash] ?? null;
 
 export function curatedSwapAsset(
   network: 'mainnet' | 'testnet',
   asset: { id: string; decimals: number },
   message: string,
-): { id: string; decimals: number } {
+) {
   const curated = requireCuratedAsset(network, asset.id);
   if (asset.decimals !== curated.decimals) throw new Error(message);
   return { id: curated.id, decimals: curated.decimals };
 }
 
-// Shared identity and round-deadline rules of every signed offer.
-export function isOfferTiming(offer: {
-  offerId: unknown;
-  createdAt: unknown;
-  deadlineUnit: unknown;
-  createdRound: unknown;
-  t0: unknown;
-  t1: unknown;
-}): boolean {
+export function isOfferTiming(offer: object): boolean {
+  const { offerId, createdAt, deadlineUnit, createdRound, t0, t1 } = offer as Record<
+    string,
+    unknown
+  >;
   return (
-    typeof offer.offerId === 'string' &&
-    /^[0-9a-f]{32}$/.test(offer.offerId) &&
-    Number.isSafeInteger(offer.createdAt) &&
-    (offer.createdAt as number) >= 0 &&
-    offer.deadlineUnit === 'round' &&
-    Number.isSafeInteger(offer.createdRound) &&
-    (offer.createdRound as number) > 0 &&
-    Number.isSafeInteger(offer.t0) &&
-    (offer.t0 as number) > (offer.createdRound as number) &&
-    Number.isSafeInteger(offer.t1) &&
-    (offer.t1 as number) > (offer.t0 as number) &&
-    (offer.t1 as number) <= 8640000000000
+    typeof offerId === 'string' &&
+    /^[0-9a-f]{32}$/.test(offerId) &&
+    int(createdAt) &&
+    createdAt >= 0 &&
+    deadlineUnit === 'round' &&
+    int(createdRound) &&
+    createdRound > 0 &&
+    int(t0) &&
+    t0 > createdRound &&
+    int(t1) &&
+    t1 > t0 &&
+    t1 <= 8640000000000
   );
 }
 
 export function algorandAddress(publicKey: Uint8Array): string {
   if (publicKey.length !== 32) throw new Error('Invalid Algorand identity key.');
-  return base32
-    .encode(new Uint8Array([...publicKey, ...sha512_256(publicKey).slice(-4)]))
-    .replace(/=+$/, '');
+  const checksum = sha512_256(publicKey).slice(-4);
+  return base32.encode(new Uint8Array([...publicKey, ...checksum])).replace(/=+$/, '');
 }
 
 export function algorandPublicKey(address: string): Uint8Array {
@@ -99,58 +89,39 @@ export function algorandPublicKey(address: string): Uint8Array {
   return publicKey;
 }
 
-// Domain-separated JSON that every handshake signs and digests.
-export function domainBytes(domain: string, payload: unknown, extra: object = {}): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ domain, payload, ...extra }));
-}
-
-export function sha256Hex(bytes: Uint8Array): string {
-  return bytesToHex(sha256(bytes));
-}
-
-export interface CapsuleFormat {
-  prefix: string;
-  kinds: readonly string[];
-  // The Monero format predates padding; Bitcoin capsules keep base64url padding.
-  padded: boolean;
-}
+export const domainBytes = (domain: string, payload: unknown, extra: object = {}) =>
+  utf8(JSON.stringify({ domain, payload, ...extra }));
+export const sha256Hex = (bytes: Uint8Array) => bytesToHex(sha256(bytes));
 
 export function encodeCapsule(format: CapsuleFormat, kind: string, envelope: object): string {
-  const json = new TextEncoder().encode(JSON.stringify(envelope));
+  const json = utf8(JSON.stringify(envelope));
   const body = `${format.prefix}.${kind}.${(format.padded ? base64url : base64urlnopad).encode(json)}`;
-  const capsule = `${body}.${sha256Hex(new TextEncoder().encode(body))}`;
+  const capsule = `${body}.${sha256Hex(utf8(body))}`;
   if (capsule.length > HANDSHAKE_LIMIT)
     throw new Error('Swap handshake exceeds the transport limit.');
   return capsule;
 }
 
-// Returns the claimed kind and raw envelope; callers canonicalize it and must
-// re-encode to the same capsule so non-canonical encodings are rejected.
-export function decodeCapsule(
-  format: CapsuleFormat,
-  value: string,
-): { kind: string; envelope: unknown } {
-  if (typeof value !== 'string' || value.length > HANDSHAKE_LIMIT)
-    throw new Error('Invalid swap handshake size.');
-  const parts = value.split('.');
+// Callers canonicalize the envelope and re-encode it to reject noncanonical capsules.
+export function decodeCapsule(format: CapsuleFormat, value: string) {
+  const parts =
+    typeof value === 'string' && value.length <= HANDSHAKE_LIMIT ? value.split('.') : [];
   if (
     parts.length !== 4 ||
     parts[0] !== format.prefix ||
     !format.kinds.includes(parts[1]) ||
-    !/^[A-Za-z0-9_=-]+$/.test(parts[2]) ||
-    (!format.padded && parts[2].includes('=')) ||
-    parts[3] !== sha256Hex(new TextEncoder().encode(parts.slice(0, 3).join('.')))
+    !(format.padded ? /^[A-Za-z0-9_=-]+$/ : /^[A-Za-z0-9_-]+$/).test(parts[2]) ||
+    parts[3] !== sha256Hex(utf8(parts.slice(0, 3).join('.')))
   )
-    throw new Error('Invalid swap handshake checksum.');
+    throw new Error('Invalid swap handshake capsule.');
   const json = (format.padded ? base64url : base64urlnopad).decode(parts[2]);
   return {
     kind: parts[1],
-    envelope: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json)),
+    envelope: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json)) as unknown,
   };
 }
 
-// One link format for both chains: `/swap#<kind>=<capsule>`, with `chain=BTC`
-// marking Bitcoin capsules. Monero links carry no chain field.
+// `/swap#<kind>=<capsule>`; Bitcoin links add `chain=BTC`, Monero links carry no chain.
 export function buildHandshakeLink(
   origin: string,
   chain: SwapChain,
@@ -158,35 +129,30 @@ export function buildHandshakeLink(
   capsule: string,
 ): string {
   const url = new URL('/swap', origin);
-  url.hash = new URLSearchParams(
-    chain === 'BTC' ? { chain: 'BTC', [kind]: capsule } : { [kind]: capsule },
-  ).toString();
+  url.hash = new URLSearchParams({ ...(chain === 'BTC' && { chain }), [kind]: capsule }).toString();
   return url.href;
 }
 
-export function parseHandshakeLinkParts(value: string): {
-  chain: SwapChain;
-  kind: HandshakeLinkKind;
-  capsule: string;
-} {
-  if (typeof value !== 'string' || value.length > HANDSHAKE_LIMIT + 512)
-    throw new Error('Invalid swap link.');
+export function parseHandshakeLinkParts(value: string) {
   const url = new URL(value);
-  const entries = [...new URLSearchParams(url.hash.slice(1)).entries()];
-  const chain: SwapChain = entries.some(([key]) => key === 'chain') ? 'BTC' : 'XMR';
-  const capsules = entries.filter(([key]) => key !== 'chain');
+  const fields = new URLSearchParams(url.hash.slice(1));
+  const chain: SwapChain = fields.get('chain') === 'BTC' ? 'BTC' : 'XMR';
+  fields.delete('chain');
+  const entries = [...fields.entries()];
+  const [kind, capsule] = entries[0] ?? [];
   if (
+    value.length > HANDSHAKE_LIMIT + 512 ||
     !['https:', 'http:'].includes(url.protocol) ||
     url.username ||
     url.password ||
     url.pathname !== '/swap' ||
     url.search ||
-    (chain === 'BTC' &&
-      (entries.length !== 2 || entries.find(([key]) => key === 'chain')?.[1] !== 'BTC')) ||
-    capsules.length !== 1 ||
-    !['invite', 'accept'].includes(capsules[0][0]) ||
-    !capsules[0][1]
+    [...new URLSearchParams(url.hash.slice(1)).keys()].length !==
+      entries.length + +(chain === 'BTC') ||
+    entries.length !== 1 ||
+    !['invite', 'accept'].includes(kind) ||
+    !capsule
   )
     throw new Error('Invalid swap link.');
-  return { chain, kind: capsules[0][0] as HandshakeLinkKind, capsule: capsules[0][1] };
+  return { chain, kind: kind as HandshakeLinkKind, capsule };
 }
