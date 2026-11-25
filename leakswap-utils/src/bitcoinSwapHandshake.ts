@@ -1,10 +1,24 @@
-import { sha256, sha512_256 } from '@noble/hashes/sha2';
+import { sha256 } from '@noble/hashes/sha2';
 import { ripemd160 } from '@noble/hashes/legacy';
 import { ed25519 } from '@noble/curves/ed25519';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { base32, base64, base64url } from '@scure/base';
+import { base64 } from '@scure/base';
 import { bytesToHex, hexToBytes } from '@noble/curves/abstract/utils';
-import { requireCuratedAsset } from './algorandAssets';
+import {
+  algorandAddress,
+  algorandNetworkOf,
+  algorandPublicKey,
+  curatedSwapAsset,
+  decodeCapsule,
+  domainBytes,
+  encodeCapsule,
+  exactFields as checkFields,
+  isGenesisHash,
+  isOfferTiming,
+  isQuantity,
+  sha256Hex,
+  type CapsuleFormat,
+} from './handshakeCodec';
 import {
   getSecp256k1PublicKey,
   scalarSignSecp256k1,
@@ -20,32 +34,18 @@ export interface BitcoinKeyProofContext {
   publicKey: string;
 }
 
+const CAPSULE: CapsuleFormat = {
+  prefix: 'btc-beta',
+  kinds: ['bitcoin-invite', 'bitcoin-accept'],
+  padded: true,
+};
+
 function exactFields(value: unknown, fields: string[]): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).sort().join(',') !== [...fields].sort().join(',')
-  ) {
-    throw new Error('Invalid Bitcoin swap fields.');
-  }
+  checkFields(value, fields, 'Invalid Bitcoin swap fields.');
 }
 
-export function bitcoinHandshakeAlgoAddress(publicKey: Uint8Array): string {
-  if (publicKey.length !== 32) throw new Error('Invalid Algorand identity key.');
-  return base32
-    .encode(new Uint8Array([...publicKey, ...sha512_256(publicKey).slice(-4)]))
-    .replace(/=+$/, '');
-}
-
-function identityKey(address: string): Uint8Array {
-  if (typeof address !== 'string' || !/^[A-Z2-7]{58}$/.test(address))
-    throw new Error('Invalid Algorand identity.');
-  const publicKey = base32.decode(`${address}======`).slice(0, 32);
-  if (bitcoinHandshakeAlgoAddress(publicKey) !== address)
-    throw new Error('Invalid Algorand identity checksum.');
-  return publicKey;
-}
+export const bitcoinHandshakeAlgoAddress = algorandAddress;
+const identityKey = algorandPublicKey;
 
 function publicPoint(publicKey: string) {
   if (typeof publicKey !== 'string' || !/^[0-9a-f]{128}$/.test(publicKey))
@@ -179,8 +179,7 @@ export interface BitcoinSwapAgreement {
 }
 
 function quantity(value: unknown, maximum = 0xffffffffffffffffn): asserts value is string {
-  if (typeof value !== 'string' || !/^[1-9][0-9]{0,19}$/.test(value) || BigInt(value) > maximum)
-    throw new Error('Invalid Bitcoin swap quantity.');
+  if (!isQuantity(value, maximum)) throw new Error('Invalid Bitcoin swap quantity.');
 }
 
 export function canonicalBitcoinOffer(value: unknown): BitcoinSwapOffer {
@@ -207,18 +206,7 @@ export function canonicalBitcoinOffer(value: unknown): BitcoinSwapOffer {
   if (
     offer.chain !== 'bitcoin' ||
     offer.curve !== 'secp256k1' ||
-    offer.deadlineUnit !== 'round' ||
-    typeof offer.offerId !== 'string' ||
-    !/^[0-9a-f]{32}$/.test(offer.offerId) ||
-    !Number.isSafeInteger(offer.createdAt) ||
-    offer.createdAt < 0 ||
-    !Number.isSafeInteger(offer.createdRound) ||
-    offer.createdRound <= 0 ||
-    !Number.isSafeInteger(offer.t0) ||
-    offer.t0 <= offer.createdRound ||
-    !Number.isSafeInteger(offer.t1) ||
-    offer.t1 <= offer.t0 ||
-    offer.t1 > 8640000000000 ||
+    !isOfferTiming(offer) ||
     !Object.prototype.hasOwnProperty.call(BITCOIN_GENESIS_HASHES, offer.bitcoin.network) ||
     offer.bitcoin.genesisHash !== BITCOIN_GENESIS_HASHES[offer.bitcoin.network] ||
     offer.bitcoin.signetChallenge !==
@@ -235,17 +223,11 @@ export function canonicalBitcoinOffer(value: unknown): BitcoinSwapOffer {
     throw new Error('Invalid Bitcoin offer context or timing policy.');
   }
   if (
-    typeof offer.algoGenesisHash !== 'string' ||
-    !/^[A-Za-z0-9+/]{43}=$/.test(offer.algoGenesisHash) ||
+    !isGenesisHash(offer.algoGenesisHash) ||
     base64.encode(base64.decode(offer.algoGenesisHash)) !== offer.algoGenesisHash
   )
     throw new Error('Invalid Algorand genesis hash.');
-  const algoNetwork =
-    offer.algoGenesisHash === 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8='
-      ? 'mainnet'
-      : offer.algoGenesisHash === 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI='
-        ? 'testnet'
-        : null;
+  const algoNetwork = algorandNetworkOf(offer.algoGenesisHash);
   if (
     algoNetwork === 'mainnet'
       ? offer.bitcoin.network !== 'mainnet'
@@ -284,9 +266,11 @@ export function canonicalBitcoinOffer(value: unknown): BitcoinSwapOffer {
       throw new Error('Invalid ASA Bitcoin escrow policy.');
     quantity(offer.escrow.asset.amount);
     quantity(offer.escrow.asset.id);
-    const asset = requireCuratedAsset(algoNetwork, offer.escrow.asset.id);
-    if (offer.escrow.asset.decimals !== asset.decimals)
-      throw new Error('Invalid ASA Bitcoin precision.');
+    const asset = curatedSwapAsset(
+      algoNetwork,
+      offer.escrow.asset,
+      'Invalid ASA Bitcoin precision.',
+    );
     escrow = {
       contract: offer.escrow.contract,
       asset: { id: asset.id, amount: offer.escrow.asset.amount, decimals: 6 },
@@ -357,13 +341,7 @@ function contextDigest(kind: BitcoinHandshake['kind'], payload: unknown): string
     kind === 'bitcoin-invite'
       ? canonicalBitcoinOffer(payload)
       : canonicalBitcoinAcceptance(payload);
-  return bytesToHex(
-    sha256(
-      new TextEncoder().encode(
-        JSON.stringify({ domain: `LeakSwap/Bitcoin/${kind}/beta`, payload: checked }),
-      ),
-    ),
-  );
+  return sha256Hex(domainBytes(`LeakSwap/Bitcoin/${kind}/beta`, checked));
 }
 
 export function bitcoinOfferDigest(offer: BitcoinSwapOffer): string {
@@ -404,13 +382,7 @@ export function bitcoinHandshakeSigningBytes(
     kind === 'bitcoin-invite'
       ? canonicalBitcoinOffer(payload)
       : canonicalBitcoinAcceptance(payload);
-  return new TextEncoder().encode(
-    JSON.stringify({
-      domain: `LeakSwap/Bitcoin/Identity/${kind}/beta`,
-      payload: checked,
-      possessionProof,
-    }),
-  );
+  return domainBytes(`LeakSwap/Bitcoin/Identity/${kind}/beta`, checked, { possessionProof });
 }
 
 export function verifyBitcoinHandshake(message: BitcoinHandshake): void {
@@ -466,28 +438,14 @@ export function encodeBitcoinHandshake(message: BitcoinHandshake): string {
     possessionProof: message.possessionProof,
     signature: message.signature,
   };
-  const body = `btc-beta.${message.kind}.${base64url.encode(new TextEncoder().encode(JSON.stringify(checked)))}`;
-  const encoded = `${body}.${bytesToHex(sha256(new TextEncoder().encode(body)))}`;
-  if (encoded.length > 12000) throw new Error('Bitcoin handshake exceeds the transport limit.');
-  return encoded;
+  return encodeCapsule(CAPSULE, message.kind, checked);
 }
 
 export function decodeBitcoinHandshake(value: string): BitcoinHandshake {
   try {
-    if (typeof value !== 'string' || value.length > 12000)
-      throw new Error('Invalid Bitcoin handshake size.');
-    const parts = value.split('.');
-    if (
-      parts.length !== 4 ||
-      parts[0] !== 'btc-beta' ||
-      !['bitcoin-invite', 'bitcoin-accept'].includes(parts[1]) ||
-      parts[3] !== bytesToHex(sha256(new TextEncoder().encode(parts.slice(0, 3).join('.'))))
-    )
-      throw new Error('Invalid Bitcoin handshake checksum.');
-    const message: BitcoinHandshake = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(base64url.decode(parts[2])),
-    );
-    if (message.kind !== parts[1] || encodeBitcoinHandshake(message) !== value)
+    const { kind, envelope } = decodeCapsule(CAPSULE, value);
+    const message = envelope as BitcoinHandshake;
+    if (message.kind !== kind || encodeBitcoinHandshake(message) !== value)
       throw new Error('Noncanonical Bitcoin handshake.');
     return message;
   } catch {

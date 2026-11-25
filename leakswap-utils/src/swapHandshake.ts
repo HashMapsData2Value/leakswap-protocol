@@ -1,4 +1,20 @@
-import { requireCuratedAsset } from './algorandAssets';
+import {
+  ALGORAND_ADDRESS as ADDRESS,
+  HEX32 as HEX_KEY,
+  algorandNetworkOf,
+  buildHandshakeLink,
+  curatedSwapAsset,
+  decodeCapsule,
+  domainBytes,
+  encodeCapsule,
+  exactFields,
+  isGenesisHash,
+  isOfferTiming,
+  isQuantity,
+  parseHandshakeLinkParts,
+  sha256Hex,
+  type CapsuleFormat,
+} from './handshakeCodec';
 
 export interface AlgoSwapOffer {
   offerId: string;
@@ -51,22 +67,10 @@ export interface SignedAcceptance {
 }
 export type Handshake = SignedOffer | SignedAcceptance;
 
-const LIMIT = 12000;
-const HEX_KEY = /^[0-9a-f]{64}$/;
-const ADDRESS = /^[A-Z2-7]{58}$/;
+const CAPSULE: CapsuleFormat = { prefix: 'v1', kinds: ['invite', 'accept'], padded: false };
 const ERROR = 'Incomplete or damaged swap link. Ask your counterparty to resend the full link.';
 const LEGACY_ERROR =
   'Legacy timestamp swaps are not supported. Request a new round-based invitation.';
-
-function exactFields(value: unknown, fields: string[]): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).sort().join(',') !== fields.sort().join(',')
-  )
-    throw new Error('Invalid swap message fields.');
-}
 
 export function canonicalOffer(value: unknown): SwapOffer {
   if (value && typeof value === 'object' && 'contract' in value) return canonicalAsaOffer(value);
@@ -87,16 +91,13 @@ function canonicalAsaOffer(value: unknown): AsaSwapOffer {
   exactFields(asset, ['id', 'amount', 'decimals']);
   if (typeof asset.id !== 'string' || typeof asset.amount !== 'string')
     throw new Error('Invalid ASA swap asset.');
-  const network =
-    common.algoGenesisHash === 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8='
-      ? 'mainnet'
-      : common.algoGenesisHash === 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI='
-        ? 'testnet'
-        : null;
+  const network = algorandNetworkOf(common.algoGenesisHash);
   if (!network) throw new Error('ASA swaps require a supported public network.');
-  const curated = requireCuratedAsset(network, asset.id);
-  if (asset.decimals !== curated.decimals)
-    throw new Error('ASA precision does not match the curated asset.');
+  const curated = curatedSwapAsset(
+    network,
+    asset,
+    'ASA precision does not match the curated asset.',
+  );
   if (common.moneroNetwork !== (network === 'mainnet' ? 'mainnet' : 'stagenet'))
     throw new Error('ASA swap network pair is not supported.');
   const { algoAmount, ...checked } = canonicalAlgoOffer({ ...common, algoAmount: asset.amount });
@@ -131,31 +132,14 @@ function canonicalAlgoOffer(value: unknown): AlgoSwapOffer {
   ]);
   const offer = value as unknown as AlgoSwapOffer;
   if (
-    typeof offer.offerId !== 'string' ||
-    !/^[0-9a-f]{32}$/.test(offer.offerId) ||
-    !Number.isSafeInteger(offer.createdAt) ||
-    offer.createdAt < 0 ||
-    offer.deadlineUnit !== 'round' ||
-    !Number.isSafeInteger(offer.createdRound) ||
-    offer.createdRound <= 0 ||
+    !isOfferTiming(offer) ||
     (hasRestoreHeight &&
       (!Number.isInteger(offer.moneroRestoreHeight) ||
         offer.moneroRestoreHeight! < 0 ||
         offer.moneroRestoreHeight! > 0xffffffff)) ||
-    typeof offer.algoGenesisHash !== 'string' ||
-    !/^[A-Za-z0-9+/]{43}=$/.test(offer.algoGenesisHash) ||
+    !isGenesisHash(offer.algoGenesisHash) ||
     !['mainnet', 'testnet', 'stagenet', 'regtest'].includes(offer.moneroNetwork) ||
-    ![offer.algoAmount, offer.xmrAmount].every(
-      (amount) =>
-        typeof amount === 'string' &&
-        /^[1-9][0-9]{0,19}$/.test(amount) &&
-        BigInt(amount) <= 0xffffffffffffffffn,
-    ) ||
-    !Number.isSafeInteger(offer.t0) ||
-    offer.t0 <= offer.createdRound ||
-    !Number.isSafeInteger(offer.t1) ||
-    offer.t1 <= offer.t0 ||
-    offer.t1 > 8640000000000 ||
+    ![offer.algoAmount, offer.xmrAmount].every((amount) => isQuantity(amount)) ||
     typeof offer.aliAlgoAddress !== 'string' ||
     !ADDRESS.test(offer.aliAlgoAddress) ||
     ![offer.aliPublicSpendKey, offer.aliPrivateViewKey].every(
@@ -215,24 +199,11 @@ export function handshakeSigningBytes(kind: 'invite' | 'accept', payload: unknow
   if (kind !== 'invite' && kind !== 'accept') throw new Error('Unsupported swap message type.');
   const checked = kind === 'invite' ? canonicalOffer(payload) : canonicalAcceptance(payload);
   const variant = 'contract' in checked && checked.contract === 'asa' ? 'ASA' : 'v1';
-  return new TextEncoder().encode(
-    JSON.stringify({
-      domain: `LeakSwap/${kind === 'invite' ? 'Offer' : 'Acceptance'}/${variant}`,
-      payload: checked,
-    }),
-  );
-}
-
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function digest(bytes: Uint8Array): Promise<string> {
-  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))));
+  return domainBytes(`LeakSwap/${kind === 'invite' ? 'Offer' : 'Acceptance'}/${variant}`, checked);
 }
 
 export async function offerDigest(offer: SwapOffer): Promise<string> {
-  return digest(handshakeSigningBytes('invite', offer));
+  return sha256Hex(handshakeSigningBytes('invite', offer));
 }
 
 function envelope(message: Handshake): Handshake {
@@ -254,39 +225,14 @@ function envelope(message: Handshake): Handshake {
 
 export async function encodeHandshake(message: Handshake): Promise<string> {
   const checked = envelope(message);
-  const bytes = new TextEncoder().encode(JSON.stringify(checked));
-  const encoded = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-  const body = `v1.${checked.kind}.${encoded}`;
-  return `${body}.${await digest(new TextEncoder().encode(body))}`;
+  return encodeCapsule(CAPSULE, checked.kind, checked);
 }
 
 export async function decodeHandshake(value: string): Promise<Handshake> {
   try {
-    if (typeof value !== 'string' || value.length > LIMIT) throw new Error(ERROR);
-    const parts = value.split('.');
-    if (
-      parts.length !== 4 ||
-      parts[0] !== 'v1' ||
-      !['invite', 'accept'].includes(parts[1]) ||
-      !/^[A-Za-z0-9_-]+$/.test(parts[2]) ||
-      !HEX_KEY.test(parts[3])
-    )
-      throw new Error(ERROR);
-    if ((await digest(new TextEncoder().encode(parts.slice(0, 3).join('.')))) !== parts[3])
-      throw new Error(ERROR);
-    const decoded = atob(parts[2].replace(/-/g, '+').replace(/_/g, '/'));
-    const message = envelope(
-      JSON.parse(
-        new TextDecoder('utf-8', { fatal: true }).decode(
-          Uint8Array.from(decoded, (character) => character.charCodeAt(0)),
-        ),
-      ),
-    );
-    if (message.kind !== parts[1] || (await encodeHandshake(message)) !== value)
-      throw new Error(ERROR);
+    const { kind, envelope: raw } = decodeCapsule(CAPSULE, value);
+    const message = envelope(raw as Handshake);
+    if (message.kind !== kind || (await encodeHandshake(message)) !== value) throw new Error(ERROR);
     return message;
   } catch (error) {
     throw new Error(
@@ -296,22 +242,15 @@ export async function decodeHandshake(value: string): Promise<Handshake> {
 }
 
 export async function buildHandshakeUrl(origin: string, message: Handshake): Promise<string> {
-  const url = new URL('/swap', origin);
-  url.hash = `${message.kind}=${await encodeHandshake(message)}`;
-  return url.toString();
+  return buildHandshakeLink(origin, 'XMR', message.kind, await encodeHandshake(message));
 }
 
 export async function parseHandshakeLink(value: string): Promise<Handshake> {
   try {
-    if (value.length > LIMIT + 512) throw new Error(ERROR);
-    const url = new URL(value);
-    if (!['https:', 'http:'].includes(url.protocol) || url.pathname !== '/swap' || url.search)
-      throw new Error(ERROR);
-    const entries = [...new URLSearchParams(url.hash.slice(1)).entries()];
-    if (entries.length !== 1 || !['invite', 'accept'].includes(entries[0][0]))
-      throw new Error(ERROR);
-    const message = await decodeHandshake(entries[0][1]);
-    if (message.kind !== entries[0][0]) throw new Error(ERROR);
+    const link = parseHandshakeLinkParts(value);
+    if (link.chain !== 'XMR') throw new Error(ERROR);
+    const message = await decodeHandshake(link.capsule);
+    if (message.kind !== link.kind) throw new Error(ERROR);
     return message;
   } catch (error) {
     throw new Error(
