@@ -128,11 +128,11 @@ describe('curated ASA escrow', () => {
   }
 
   for (const [network, ids] of Object.entries({
-    mainnet: [31566704, 246516580, 246519683],
+    mainnet: [31566704],
     testnet: [10458941],
     betanet: [],
   })) {
-    for (const id of [31566704, 246516580, 246519683, 10458941, 12345]) {
+    for (const id of [31566704, 10458941, 12345]) {
       it(`${network} accepts only its curated asset IDs: ${id}`, () => {
         const create = () => fixture(1_000_000n, id, network as keyof typeof networks)
         if ((ids as number[]).includes(id)) expect(create).not.toThrow()

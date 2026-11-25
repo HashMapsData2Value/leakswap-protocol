@@ -8,3 +8,4 @@ node_modules
 dist/
 .DS_Store
 /algorand/projects/algorand/tests/fixtures/asa_localnet.algo.ts
+/algorand/projects/algorand/tests/fixtures/asa_secp256k1_localnet.algo.ts

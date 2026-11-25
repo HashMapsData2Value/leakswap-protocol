@@ -469,12 +469,12 @@ for (const variant of ['ALGO', 'ASA'] as const) {
 
     if (variant === 'ASA') {
       for (const network of ['mainnet', 'testnet', 'betanet'] as const) {
-        for (const assetId of [31566704, 246516580, 246519683, 10458941, 12345]) {
+        for (const assetId of [31566704, 10458941, 12345]) {
           it(`${network} only accepts its curated asset: ${assetId}`, () => {
             const create = () => fixture(1n, undefined, undefined, 1000, 2000, network, assetId)
             const allowed =
               network === 'mainnet'
-                ? [31566704, 246516580, 246519683].includes(assetId)
+                ? [31566704].includes(assetId)
                 : network === 'testnet' && assetId === 10458941
             if (allowed) expect(create).not.toThrow()
             else expect(create).toThrowError(new Error('Asset is not curated on this network'))

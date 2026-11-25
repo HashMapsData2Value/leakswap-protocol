@@ -57,7 +57,7 @@ export class AsaLeakSwap extends Contract {
 
   protected acceptsAsset(asset: Asset): boolean {
     if (Global.genesisHash === Bytes.fromBase64('wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=')) {
-      return asset.id === 31566704 || asset.id === 246516580 || asset.id === 246519683
+      return asset.id === 31566704
     }
     return (
       Global.genesisHash === Bytes.fromBase64('SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=') && asset.id === 10458941

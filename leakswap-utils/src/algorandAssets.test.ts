@@ -13,14 +13,12 @@ test('curated assets are identified by network and ID, not ticker', () => {
   for (const [network, id, symbol] of [
     ['mainnet', '31566704', 'USDC'],
     ['testnet', '10458941', 'USDC'],
-    ['mainnet', '246516580', 'GOLD$'],
-    ['mainnet', '246519683', 'SILVER$'],
   ] as const) {
     assert.equal(requireCuratedAsset(network, id).symbol, symbol);
     assert.equal(requireCuratedAsset(network, id).decimals, 6);
   }
   for (const network of ['testnet', 'localnet'] as const)
-    for (const id of ['31566704', '246516580', '246519683'])
+    for (const id of ['31566704'])
       assert.throws(() => requireCuratedAsset(network, id), /not enabled/);
   assert.equal(curatedAsset('mainnet', '10458941'), undefined);
   assert.throws(() => requireCuratedAsset('mainnet', '123'), /not enabled/);

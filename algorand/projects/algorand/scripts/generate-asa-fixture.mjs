@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
-export function generateAsaFixture({ assetId, feeRecipient, outputPath = 'tests/fixtures/asa_localnet.algo.ts' } = {}) {
+export function generateAsaFixture({ assetId, feeRecipient, curve = 'ed25519', outputPath = 'tests/fixtures/asa_localnet.algo.ts' } = {}) {
+  assert.ok(['ed25519', 'secp256k1'].includes(curve), 'Unsupported ASA fixture curve')
   if (assetId !== undefined) assert.match(String(assetId), /^[1-9][0-9]*$/)
   if (feeRecipient !== undefined) assert.match(feeRecipient, /^[A-Z2-7]{58}$/)
   assert.match(outputPath, /^tests\/fixtures\/[a-zA-Z0-9_-]+\.algo\.ts$/)
+  const sourcePath = `smart_contracts/${curve === 'secp256k1' ? 'leak_swap_asa_secp256k1' : 'leak_swap_asa'}/contract.algo.ts`
+  const className = curve === 'secp256k1' ? 'AsaLeakSwapSecp256k1' : 'AsaLeakSwap'
   const source = ts.createSourceFile(
     'contract.algo.ts',
-    readFileSync('smart_contracts/leak_swap_asa/contract.algo.ts', 'utf8'),
+    readFileSync(sourcePath, 'utf8'),
     ts.ScriptTarget.Latest,
     true,
     ts.ScriptKind.TS,
@@ -18,7 +22,7 @@ export function generateAsaFixture({ assetId, feeRecipient, outputPath = 'tests/
   const result = ts.transform(source, [
     (context) => {
       function visit(node) {
-        if (ts.isClassDeclaration(node) && node.name?.text === 'AsaLeakSwap') {
+        if (ts.isClassDeclaration(node) && node.name?.text === className) {
           return factory.updateClassDeclaration(
             node,
             node.modifiers,
@@ -31,13 +35,13 @@ export function generateAsaFixture({ assetId, feeRecipient, outputPath = 'tests/
         if (
           ts.isImportDeclaration(node) &&
           ts.isStringLiteral(node.moduleSpecifier) &&
-          node.moduleSpecifier.text === './sponsor_address.algo'
+          node.moduleSpecifier.text.startsWith('.')
         ) {
           return factory.updateImportDeclaration(
             node,
             node.modifiers,
             node.importClause,
-            factory.createStringLiteral('../../smart_contracts/leak_swap_asa/sponsor_address.algo'),
+            factory.createStringLiteral(relative(dirname(resolve(outputPath)), resolve(dirname(sourcePath), node.moduleSpecifier.text))),
             node.attributes,
           )
         }

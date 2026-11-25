@@ -5,28 +5,43 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import algosdk from 'algosdk'
 import { generateAsaFixture } from './generate-asa-fixture.mjs'
 
 const require = createRequire(import.meta.url)
-const {
-  genPrivateSpendKey,
-  getPK,
-  hexToUint8Array,
-  leakySign,
-  extractScalarFromLeakySignature,
-} = require('leakswap-utils')
 const image = process.env.ASA_TEST_ALGOD_IMAGE ?? 'algorand/algod:latest'
 const token = 'a'.repeat(64)
 const quantity = 1_000_199n
 
-test('ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) => runIsolatedAvm(suite))
-test('secp256k1 leakage executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) =>
-  runIsolatedAvm(suite, true),
-)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  test('ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) => runIsolatedAvm(suite))
+  test('secp256k1 leakage executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) =>
+    runIsolatedAvm(suite, true),
+  )
+  test('secp256k1 ASA escrow executes on an isolated real AVM LocalNet', { timeout: 240_000 }, (suite) =>
+    runIsolatedAvm(suite, false, undefined, { asaSecp256k1: true }),
+  )
+}
 
-async function runIsolatedAvm(suite, secp256k1Only = false) {
+export async function runIsolatedAvm(suite, secp256k1Only = false, runCrossChain, { asaSecp256k1 = false } = {}) {
+  let { genPrivateSpendKey, getPK, hexToUint8Array, leakySign, extractScalarFromLeakySignature } = require('leakswap-utils')
+  if (asaSecp256k1) {
+    const sharedRequire = createRequire(resolve('../../../leakswap-utils/package.json'))
+    const crypto = sharedRequire('./dist/secp256k1.js')
+    genPrivateSpendKey = () => {
+      const { privateKey } = crypto.generateSecp256k1KeyPair()
+      try {
+        return Buffer.from(privateKey).toString('hex')
+      } finally {
+        privateKey.fill(0)
+      }
+    }
+    getPK = crypto.getSecp256k1PublicKey
+    leakySign = (message, privateKey) => crypto.leakySignSecp256k1(crypto.secp256k1SettlementDigest(message), privateKey)
+    extractScalarFromLeakySignature = (signature, message, publicKey) => crypto.extractScalarFromLeakySecp256k1Signature(signature, crypto.secp256k1SettlementDigest(message), publicKey)
+  }
   const directory = mkdtempSync(resolve(tmpdir(), 'leakswap-asa-avm-'))
   const container = `leakswap-asa-${randomUUID()}`
   let started = false
@@ -40,9 +55,14 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
   }
   try {
     execFileSync('docker', ['image', 'inspect', image], { stdio: 'ignore' })
-    generateAsaFixture()
-    const production = compile('smart_contracts/leak_swap_asa/contract.algo.ts', 'production', 'AsaLeakSwap')
-    const fixture = compile('tests/fixtures/asa_localnet.algo.ts', 'fixture', 'LocalnetAsaFixture')
+    const fixturePath = asaSecp256k1 ? 'tests/fixtures/asa_secp256k1_localnet.algo.ts' : 'tests/fixtures/asa_localnet.algo.ts'
+    generateAsaFixture({ curve: asaSecp256k1 ? 'secp256k1' : 'ed25519', outputPath: fixturePath })
+    const production = compile(
+      asaSecp256k1 ? 'smart_contracts/leak_swap_asa_secp256k1/contract.algo.ts' : 'smart_contracts/leak_swap_asa/contract.algo.ts',
+      'production',
+      asaSecp256k1 ? 'AsaLeakSwapSecp256k1' : 'AsaLeakSwap',
+    )
+    const fixture = compile(fixturePath, 'fixture', 'LocalnetAsaFixture')
     execFileSync(
       resolve('node_modules/.bin/puya-ts'),
       ['smart_contracts/leak_swap_asa/sponsor_lsig.algo.ts', '--out-dir', resolve(directory, 'sponsor')],
@@ -154,6 +174,7 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
     async function params(fee = 1000n) {
       return { ...(await algod.getTransactionParams().do()), flatFee: true, fee }
     }
+    if (runCrossChain) return await runCrossChain({ algod, algosdk, dispenser, send, params, compile, directory, endpoint: { server: 'http://127.0.0.1', port: Number(ports['8080/tcp'][0].HostPort), token } })
     if (secp256k1Only) {
       const sharedRequire = createRequire(resolve('../../../leakswap-utils/package.json'))
       const {
@@ -390,7 +411,7 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
         appID: 0,
         sender: state.ali.addr,
         signer: algosdk.makeBasicAccountTransactionSigner(state.ali),
-        suggestedParams: await params(),
+        suggestedParams: await params(asaSecp256k1 ? 8000n : 1000n),
         approvalProgram: approval,
         clearProgram: clear,
         numGlobalInts: artifact.state.schema.global.ints,
@@ -411,7 +432,10 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
           quantity,
         ],
       })
+      const creatorMinimumBefore = (await algod.accountInformation(state.ali.addr).do()).minBalance
       const result = await composer.execute(algod, 4)
+      if (asaSecp256k1)
+        assert.equal((await algod.accountInformation(state.ali.addr).do()).minBalance - creatorMinimumBefore, 571_000n)
       const appId = (await algod.pendingTransactionInformation(result.txIDs.at(-1)).do()).applicationIndex
       assert.ok(appId)
       const appAddress = algosdk.getApplicationAddress(appId)
@@ -490,6 +514,7 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
       })
       await composer.execute(algod, 4)
     }
+    const settlementFee = (method, withOptIn) => asaSecp256k1 ? (method === 'claim' ? 9000n : 8000n) + (withOptIn ? 1000n : 0n) : 12_000n
     async function settle(state, method, withOptIn, wrongAsset = false) {
       const recipient = method === 'claim' ? state.xin : state.ali
       const signature = leakySign(state.appAddress.publicKey, method === 'claim' ? state.xinSecret : state.aliSecret)
@@ -519,7 +544,7 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
         appID: state.appId,
         sender: recipient.addr,
         signer: algosdk.makeBasicAccountTransactionSigner(recipient),
-        suggestedParams: await params(12_000n),
+        suggestedParams: await params(settlementFee(method, withOptIn)),
         appAccounts: [state.ali.addr, state.xin.addr],
         appForeignAssets: [state.asset],
         onComplete: algosdk.OnApplicationComplete.DeleteApplicationOC,
@@ -646,7 +671,7 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
             const after = await algod.accountInformation(state.ali.addr).do()
             assert.equal(await holding(state.ali.addr, state.asset), deposited)
             assert.equal(escrowBefore, 200_000n)
-            assert.equal(after.amount, before.amount + escrowBefore + sponsorBefore - 12_000n)
+            assert.equal(after.amount, before.amount + escrowBefore + sponsorBefore - settlementFee(method, optIn))
             assert.equal((await algod.accountInformation(state.appAddress).do()).amount, 0n)
             assert.equal((await algod.accountInformation(state.sponsor.address()).do()).amount, 0n)
             await assert.rejects(() => algod.getApplicationByID(state.appId).do(), /404|does not exist/i)
@@ -740,7 +765,7 @@ async function runIsolatedAvm(suite, secp256k1Only = false) {
           assert.equal(await holding(state.xin.addr, state.asset), quantity - quantity / 200n)
           assert.equal(after.minBalance, before.minBalance)
           assert.equal(after.assets.length, before.assets.length)
-          assert.equal(after.amount, before.amount + sponsorBefore - 12_000n)
+          assert.equal(after.amount, before.amount + sponsorBefore - settlementFee('claim', redundantOptIn))
           assert.equal((await algod.accountInformation(state.appAddress).do()).amount, 0n)
           assert.equal((await algod.accountInformation(state.sponsor.address()).do()).amount, 0n)
           await assert.rejects(() => algod.getApplicationByID(state.appId).do(), /404|does not exist/i)

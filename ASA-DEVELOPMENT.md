@@ -32,13 +32,11 @@ Curated beta swap agreements admit only these exact network/asset combinations:
 | Network | Symbol  | Asset ID  | Decimals |
 | ------- | ------- | --------- | -------- |
 | Mainnet | USDC    | 31566704  | 6        |
-| Mainnet | GOLD$   | 246516580 | 6        |
-| Mainnet | SILVER$ | 246519683 | 6        |
 | Testnet | USDC    | 10458941  | 6        |
 
 The contract verifies the network genesis hash, asset ID, precision, and default
-freeze setting. A matching ticker alone does not establish identity. There are
-no publicly supported LocalNet asset IDs and no Testnet GOLD$/SILVER$ entries.
+freeze setting. A matching ticker alone does not establish identity. The table
+above is the complete list; LocalNet has no supported asset IDs.
 
 ## Escrow Rules
 
@@ -151,16 +149,16 @@ Wallet checks:
 ```sh
 npm run compile
 node --experimental-transform-types --no-warnings --test \
-  scripts/asaAssets.test.mjs scripts/addressFeedbackUi.test.mjs \
-  scripts/transactionApproval.test.mjs
+  tests/asaAssets.test.mjs tests/addressFeedbackUi.test.mjs \
+  tests/transactionApproval.test.mjs
 ```
 
 Wallet refund and settlement authorization checks:
 
 ```sh
 node --experimental-transform-types --no-warnings --test \
-  scripts/settleLeakSwap.test.mjs scripts/swapRecordVaultAgreementUse.test.mjs \
-  scripts/swapSettlement.test.mjs
+  tests/settleLeakSwap.test.mjs tests/swapRecordVaultAgreementUse.test.mjs \
+  tests/swapSettlement.test.mjs
 ```
 
 These cover partial/surplus leaky-refund preflights, rejection before key disclosure,

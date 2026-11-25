@@ -23,20 +23,6 @@ export const CURATED_ASSETS: readonly CuratedAsset[] = Object.freeze([
     name: 'Testnet USD Coin',
     decimals: 6,
   }),
-  Object.freeze({
-    network: 'mainnet',
-    id: '246516580',
-    symbol: 'GOLD$',
-    name: 'Meld Gold',
-    decimals: 6,
-  }),
-  Object.freeze({
-    network: 'mainnet',
-    id: '246519683',
-    symbol: 'SILVER$',
-    name: 'Meld Silver',
-    decimals: 6,
-  }),
 ]);
 
 export const ASA_HOLDING_RESERVE = 100_000n;

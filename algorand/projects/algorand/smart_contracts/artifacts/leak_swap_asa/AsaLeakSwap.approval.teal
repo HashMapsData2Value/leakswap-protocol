@@ -288,26 +288,14 @@ createApplication_bool_merge@8:
     global GenesisHash
     pushbytes base64(wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=)
     ==
-    bz createApplication_after_if_else@24
+    bz createApplication_after_if_else@19
     // smart_contracts/leak_swap_asa/contract.algo.ts:60
-    // return asset.id === 31566704 || asset.id === 246516580 || asset.id === 246519683
+    // return asset.id === 31566704
     frame_dig -2
     pushint 31566704 // 31566704
     ==
-    bnz createApplication_bool_true@21
-    frame_dig -2
-    pushint 246516580 // 246516580
-    ==
-    bnz createApplication_bool_true@21
-    frame_dig -2
-    pushint 246519683 // 246519683
-    ==
-    bz createApplication_bool_false@22
 
-createApplication_bool_true@21:
-    intc_1 // 1
-
-createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@29:
+createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@24:
     // smart_contracts/leak_swap_asa/contract.algo.ts:45
     // assert(this.acceptsAsset(asset), 'Asset is not curated on this network')
     assert // Asset is not curated on this network
@@ -411,33 +399,27 @@ createApplication_bool_false@11:
     intc_0 // 0
     b createApplication_bool_merge@12
 
-createApplication_bool_false@22:
-    intc_0 // 0
-    // smart_contracts/leak_swap_asa/contract.algo.ts:45
-    // assert(this.acceptsAsset(asset), 'Asset is not curated on this network')
-    b createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@29
-
-createApplication_after_if_else@24:
+createApplication_after_if_else@19:
     // smart_contracts/leak_swap_asa/contract.algo.ts:63
     // Global.genesisHash === Bytes.fromBase64('SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=') && asset.id === 10458941
     global GenesisHash
     pushbytes base64(SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=)
     ==
-    bz createApplication_bool_false@27
+    bz createApplication_bool_false@22
     frame_dig -2
     pushint 10458941 // 10458941
     ==
-    bz createApplication_bool_false@27
+    bz createApplication_bool_false@22
     intc_1 // 1
     // smart_contracts/leak_swap_asa/contract.algo.ts:45
     // assert(this.acceptsAsset(asset), 'Asset is not curated on this network')
-    b createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@29
+    b createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@24
 
-createApplication_bool_false@27:
+createApplication_bool_false@22:
     intc_0 // 0
     // smart_contracts/leak_swap_asa/contract.algo.ts:45
     // assert(this.acceptsAsset(asset), 'Asset is not curated on this network')
-    b createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@29
+    b createApplication_after_inlined_smart_contracts/leak_swap_asa/contract.algo.ts::AsaLeakSwap.acceptsAsset@24
 
 createApplication_bool_false@7:
     intc_0 // 0
