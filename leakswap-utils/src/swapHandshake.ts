@@ -14,6 +14,7 @@ import {
   parseHandshakeLinkParts,
   sha256Hex,
   type CapsuleFormat,
+  DAMAGED_LINK_ERROR,
 } from './handshakeCodec';
 
 export interface AlgoSwapOffer {
@@ -68,7 +69,7 @@ export interface SignedAcceptance {
 export type Handshake = SignedOffer | SignedAcceptance;
 
 const CAPSULE: CapsuleFormat = { prefix: 'v1', kinds: ['invite', 'accept'], padded: false };
-const ERROR = 'Incomplete or damaged swap link. Ask your counterparty to resend the full link.';
+const ERROR = DAMAGED_LINK_ERROR;
 const LEGACY_ERROR =
   'Legacy timestamp swaps are not supported. Request a new round-based invitation.';
 

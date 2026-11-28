@@ -18,6 +18,7 @@ import {
   isQuantity,
   sha256Hex,
   type CapsuleFormat,
+  DAMAGED_LINK_ERROR,
 } from './handshakeCodec';
 import {
   getSecp256k1PublicKey,
@@ -446,9 +447,9 @@ export function decodeBitcoinHandshake(value: string): BitcoinHandshake {
     const { kind, envelope } = decodeCapsule(CAPSULE, value);
     const message = envelope as BitcoinHandshake;
     if (message.kind !== kind || encodeBitcoinHandshake(message) !== value)
-      throw new Error('Noncanonical Bitcoin handshake.');
+      throw new Error(DAMAGED_LINK_ERROR);
     return message;
   } catch {
-    throw new Error('Invalid or damaged Bitcoin handshake.');
+    throw new Error(DAMAGED_LINK_ERROR);
   }
 }

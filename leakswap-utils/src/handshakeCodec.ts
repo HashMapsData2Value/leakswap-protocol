@@ -13,6 +13,8 @@ export interface CapsuleFormat {
 }
 
 export const HANDSHAKE_LIMIT = 12000;
+export const DAMAGED_LINK_ERROR =
+  'Incomplete or damaged swap link. Ask your counterparty to resend the full link.';
 export const ALGORAND_ADDRESS = /^[A-Z2-7]{58}$/;
 export const HEX32 = /^[0-9a-f]{64}$/;
 const GENESIS: Record<string, 'mainnet' | 'testnet'> = {
