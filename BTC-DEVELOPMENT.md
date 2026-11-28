@@ -272,10 +272,11 @@ The only wallet
 it creates is `zebgen-watchonly`, with private keys disabled and descriptors
 enabled. Only public account descriptors, addresses, transaction data and signed
 transactions cross this boundary; mnemonic derivation and signing remain in
-Zebgen. RPC passwords remain in trusted extension browser-session storage, not
-unencrypted persistent storage. Public endpoint/username settings and a random
-revision persist per network. Passwords must be entered again after browser
-restart. Missing credentials and old helper-only settings fail closed, without
+Zebgen. RPC passwords persist in extension storage sealed under the wallet
+password, like seeds and swap records, never unencrypted. Public
+endpoint/username settings and a random revision persist per network beside the
+sealed password, so Core works again after a browser restart once Zebgen is
+unlocked. Missing credentials and old helper-only settings fail closed, without
 falling back to Esplora. Swap reviews bind the endpoint and credential revision;
 credentials never cross the provider API or enter the swap page.
 
