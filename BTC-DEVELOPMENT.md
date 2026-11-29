@@ -142,10 +142,11 @@ plain React-controlled form and the real built extension approval form, each
 with twelve bulk fills and twelve sequential entries across two disposable
 browser contexts. Extension checks also exercise tracing, distinct context
 passwords and viewport/screenshot transitions. Pending-request lookup is stubbed;
-the probe never unlocks a wallet or approves signing. It requires the existing
-`.output-bitcoin-swap-ui/chrome-mv3-dev` build. The probes now default to headless,
-matching the swap harness; `HEADED=1` explicitly opts into visible windows.
-Both probes pass headlessly and headed without reproducing corruption.
+the probe never unlocks a wallet or approves signing. It requires a development
+build in `.output-bitcoin-swap-ui` (`ZEBGEN_BUILD_OUT_DIR=.output-bitcoin-swap-ui
+npx wxt build --mode development`). The probes now default to headless, matching
+the swap harness; `HEADED=1` explicitly opts into visible windows. Both probes
+pass headlessly and headed without reproducing corruption.
 
 After the diagnostic changes, both full six-case matrices pass with `HEADED=0`:
 native ALGO/BTC and disposable ASA/BTC. No password corruption was observed.
@@ -641,106 +642,28 @@ recipients, amounts, endpoint overrides or raw transactions from the page.
 ASA/BTC lifecycle funding remains unsupported. The legacy `/bitcoin` route is only an alias into
 the same picker, not a separate trading experience.
 
-Start the swap page from `leakswap-private/swap-page`:
+Browser coverage is shared with XMR: `leakswap-private/e2e-ui/handshake.ts`
+drives the same scenarios for both chains through the real page and extension.
+Build the extension with `npm run build:e2e` in `zebgen-wallet`, start the page
+from `leakswap-private/swap-page` and run the scenarios from `e2e-ui`:
 
 ```sh
-VITE_BETA_PAGE=true npm run dev -- --host 127.0.0.1 --port 5289
+VITE_BETA_PAGE=true npx vite --host 127.0.0.1 --port 5173 --strictPort
+
+npm run test:handshake:btc          # Ready, then leaky claim
+npm run test:handshake:btc:timeout  # claim after t0 without Ready
+npm run test:handshake:btc:punish   # punish refund at/after t1
+npm run test:handshake:btc:refund   # leaky refund exactly at t0, Xin recovers BTC
 ```
 
-Then, from `zebgen-wallet`:
-
-```sh
-SWAP_URL=http://127.0.0.1:5289 npm run test:bitcoin:swap-ui
-```
-
-Use the actual reported local URL if the requested port is occupied. The gate
-builds a separate localhost-enabled extension and uses two disposable Chromium
-profiles, leaving existing wallets and the manual preview untouched. It clicks
-actual page controls, denies an initial offer, completes and cryptographically
-verifies both parties' signed agreement, rejects malformed capsules before
-approval and same-identity acceptance without storage changes, checks encrypted
-storage envelopes, and reopens Xin's profile to verify reuse of the saved
-acceptance. Deployment checks cover denial without journal writes, rejection of
-the wrong party and failed simulation, a lost submission response, encrypted
-single-transaction journaling, restart recovery, identical signed resubmission,
-and receipt-only reuse after expiry. Funding checks cover review denial and
-failed simulation without writes, both payment signatures and exact atomic
-recipients/amounts, lost responses, encrypted group journaling, restart-safe
-identical resubmission and confirmed receipt reuse without another deposit.
-The actual wallet signatures are independently verified. Generic Algorand signing rejects the pinned BTC creation program before
-approval, so it cannot bypass this flow. Page and approval layouts are checked at
-360 and 1000 pixels.
-
-BTC operations separately require explicit consent before querying shared and
-ordinary wallet addresses through the configured backend. Deposit amounts and
-recipients are derived from the signed agreement. Signed Bitcoin bytes are
-encrypted before broadcast; an uncertain result can only resume the saved
-payment. Confirmation evidence is refreshed from unspent outputs and chain
-checkpoints; Ready and claim recheck mature funding before signing. Claim and
-refund additionally require an explicit disclosure checkbox: their fixed-nonce
-signature reveals the dedicated share to the node even during a failed
-simulation. Punish neither unlocks a share nor refunds BTC. Recovery verifies an
-actual confirmed counterparty settlement in its Algod block, reconstructs the
-combined key only inside Zebgen, and sweeps the agreed output to the selected
-ordinary same-network wallet without shared-key change. Signed Algorand groups
-and recovery payments are also saved before simulation/broadcast, with exact
-receipt reuse after restart. Private key buffers are wiped on exit.
-
-By default all chain RPC is intercepted locally, including simulation and
-submission responses; no chains are mined or mutated. This mode exercises BTC
-deposit denial/review, signed persistence, lost-response restart, confirmation
-progression and refusal of Ready before maturity. To exercise actual
-browser-approved deployment, ALGO funding, Ready, claim and BTC recovery on a fresh disposable AVM
-with cached images only:
-
-```sh
-SWAP_URL=http://127.0.0.1:5289 npm run test:bitcoin:swap-ui:avm
-```
-
-This mode funds only the two disposable browser-generated Algorand identities,
-submits the real wallet-signed creation, drops its response, restarts Ali's
-profile and independently checks the confirmed application and exact agreed
-state. It then funds the escrow with exactly 5 ALGO and its locally derived
-sponsor with 0.21 ALGO in one real wallet-signed group, loses the response and
-recovers the receipt after restart without another deposit. It advances only
-that owned chain and verifies deployment and funding
-receipt reuse past the original transactions' last valid rounds without
-rebroadcast, then uses local Bitcoin RPC fixtures to exercise deposit,
-confirmations, Ready, revealing claim and recovery. Other endpoints
-remain blocked; existing chains and wallet profiles are untouched.
-
-For the same real browser flow with actual Bitcoin consensus as well:
-
-```sh
-SWAP_URL=http://127.0.0.1:5289 npm run test:bitcoin:swap-ui:regtest
-
-# All six native funded browser branches, serially:
-SWAP_URL=http://127.0.0.1:5289 BITCOIN_UI_SCENARIO=all npm run test:bitcoin:swap-ui:regtest
-```
-
-This mode uses cached images only and a fresh owned Bitcoin regtest. A bounded
-loopback Esplora-shaped test bridge reads that Core's actual UTXOs, blocks, raw
-transactions and mempool; signing still happens in the real extension. It mines
-only disposable coinbases, broadcasts the wallet deposit, deliberately loses its
-response, restarts Xin, confirms it six blocks, approves Ready and an explicitly
-revealing claim, and sweeps BTC after verified share recovery. Independent Core
-checks require the original output to be spent and the sweep confirmed. This
-Ready-claim-recovery branch is the default. The six-branch browser matrix passes
-on the rebuilt extension: `ready-claim`, `timeout-claim`, `leaky-refund`,
-`leaky-refund-at-t0`, `ready-punish-refund`, and `timeout-punish-refund`.
-`BITCOIN_UI_SCENARIO` also selects one exact branch; unknown names are rejected,
-and nondefault branches require both disposable chains. Test offers use the real
-300/300-round page inputs without changing signed 100-round safety margins.
-Timeout claim advances past `t0`; the boundary refund must confirm exactly at
-`t0`; punish confirms at or after `t1`. All terminal receipts independently
-require the expected selector, sender, application deletion and empty escrow and
-sponsor accounts. Both revealing actions reject approval without the disclosure
-checkbox before signing, simulation or broadcasting. Claim lets Ali recover BTC;
-leaky refund lets Xin recover it. Both sweeps spend the actual deposit and confirm
-in Core. Both punish branches carry no signature argument, reject recovery for
-both parties, and leave the actual BTC output unspent with an empty mempool.
-The final six-case run passes in approximately 15 minutes using disposable
-profiles, blocked public endpoints and no manual-chain changes.
+Each command starts a disposable watch-only Core regtest (`withBitcoinRegtest.mjs`)
+and uses LocalNet on 4001/4002; drop `:btc` for the XMR runs. They cover the
+signed offer/acceptance (damaged links rejected), restart, wallet-built
+deployment and funding, readiness refused for missing and unconfirmed deposits,
+the terminal action's selector, round, exact payout, application deletion and
+saved-swap restore. Punish leaves the BTC output unspent. Leaky refund confirms
+at `t0`, moves no BTC by itself, retains recovered control without a
+transaction, and the separately approved transfer spends the deposit.
 The separate native-helper/Core regtest also verifies public static swap
 descriptor import and reopening without another historical scan. Core's normalized
 full-history timestamp of 1 is accepted alongside 0.
@@ -940,42 +863,30 @@ Saved profiles, wallet storage, node settings and manual chains are untouched.
 
 ## Disposable ASA/BTC Browser Matrix
 
-The funded browser matrix now passes all six ASA/BTC branches: Ready claim,
-timeout claim, leaky refund, leaky refund exactly at `t0`, Ready punish and
-timeout punish. It uses real extension-generated keys, approvals and signatures,
-an owned disposable Algod and cached Bitcoin Core regtest. The temporary Vite
-server explicitly sets `VITE_BETA_PAGE=true` so LocalNet is available; production
-network visibility and the saved manual preview are unchanged.
-
-The distinct `leakswap-disposable-asa-bitcoin-browser-test` fixture adds only its
-exact local asset/genesis, replaces compiled ASA approval/clear programs and the
-treasury account in memory, and bypasses exactly the expected deployment guard
-in the temporary development bundle. Schema and sponsor metadata remain pinned.
-Production mode, non-disposable output, public genesis identities, nonlocal
-endpoints and transform drift are rejected. The XMR fixture cannot activate
-these Bitcoin overrides. Node-side validators use matching in-memory transforms;
-the production artifact and treasury source are asserted unchanged on disk.
-
-Each branch exercises asset opt-in, authenticated offer/acceptance, deployment,
-initialization, funding, response loss and restart. Confirmed initialization
-advances directly to funding without a second initialization submission. The
-checks cover recipient opt-in, exact ASA recipient/treasury deltas, claim-only
-0.5% fees, exact Algorand group fees and ordinary signatures. Claims and leaky
-refunds recover the counterparty share from confirmed settlement and confirm an
-ordinary BTC sweep. Both punish cases reject recovery for both parties and leave
-the original BTC output unspent. Disclosure approval remains required and off
-by default; all public or unrelated background HTTP requests stay blocked.
-
-From the workspace root:
+ASA/BTC runs the shared `handshake.ts` scenarios with real extension keys,
+approvals and signatures on an owned Docker Algod (cached `algorand/algod`) and
+a disposable Core regtest. From `leakswap-private/e2e-ui`:
 
 ```sh
-BITCOIN_UI_SCENARIO=all VITE_BETA_PAGE=true node --experimental-transform-types --no-warnings --test zebgen-wallet/tests/bitcoinAsaSwapUi.test.mjs
-BITCOIN_UI_SCENARIO=all npm --prefix zebgen-wallet run test:bitcoin:swap-ui:regtest
+npm run test:browser:asa:btc         # ready-claim; LEAKSWAP_BROWSER_SCENARIO selects another
+npm run test:browser:asa:btc:matrix  # all four scenarios plus missing/frozen treasury
 ```
 
-Results: all six ASA branches pass (~13 minutes), all six rebuilt native ALGO
-branches pass (~15 minutes), and all 10 browser-infrastructure tests pass.
-No public requests, saved-profile changes or manual-chain changes were made.
+`runDockerBrowser.mjs` (`LEAKSWAP_TEST_CHAIN=BTC`) compiles the secp256k1 ASA
+fixture and applies its `leakswap-disposable-asa-bitcoin-browser-test` plugin to
+the extension build, the temporary `VITE_BETA_PAGE=true` page and, through
+`asaFixtureHooks.mjs`, the scenario's Node-side checks. The plugin adds only the
+exact local asset/genesis, replaces the compiled ASA approval/clear programs and
+treasury in memory and bypasses exactly the expected deployment guard; schema and
+sponsor metadata stay pinned. Production mode, non-disposable output, public
+genesis identities, nonlocal endpoints and transform drift are rejected.
+
+Beyond the native checks the run covers Ali's wallet opt-in, the two-step ASA
+escrow funding (initialize, then transfer), Xin's in-claim opt-in (Xin needs
+ALGO for its minimum balance) and exact ASA recipient/treasury deltas with the
+claim-only 0.5% fee. `ready-claim` and `leaky-refund` pass; `timeout-claim`,
+`punish-refund` and the missing/frozen treasury cases are wired but not yet run.
+
 Production ASA submission remains blocked: this explicit LocalNet curation is
 not public-network certification. Reorg injection, competing approvals and
 stale-backup reuse remain separate release gates. No README progress is added.
