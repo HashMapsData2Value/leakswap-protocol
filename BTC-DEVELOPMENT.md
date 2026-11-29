@@ -142,9 +142,8 @@ plain React-controlled form and the real built extension approval form, each
 with twelve bulk fills and twelve sequential entries across two disposable
 browser contexts. Extension checks also exercise tracing, distinct context
 passwords and viewport/screenshot transitions. Pending-request lookup is stubbed;
-the probe never unlocks a wallet or approves signing. It requires a development
-build in `.output-bitcoin-swap-ui` (`ZEBGEN_BUILD_OUT_DIR=.output-bitcoin-swap-ui
-npx wxt build --mode development`). The probes now default to headless, matching
+the probe never unlocks a wallet or approves signing. It requires the e2e
+build in `.output/chrome-mv3-e2e` (`npm run build:e2e`). The probes now default to headless, matching
 the swap harness; `HEADED=1` explicitly opts into visible windows. Both probes
 pass headlessly and headed without reproducing corruption.
 
