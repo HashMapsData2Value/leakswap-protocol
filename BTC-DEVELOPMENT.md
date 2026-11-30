@@ -78,7 +78,7 @@ existing Monero records. Dedicated shares still require an encrypted swap backup
 the panel does not claim that a current backup has been exported.
 
 The Open swap link carries only the public offer digest. The new explicitly
-approved `listBitcoinSwaps` request accepts no page-selected identities or node
+approved `listSavedSwaps({ chain: 'BTC' })` request accepts no page-selected identities or node
 parameters and returns public records only for the trusted requesting origin and
 active connected Algorand account. The BTC page checks the original account,
 Algorand genesis and Bitcoin network before restoring the agreement, escrow
