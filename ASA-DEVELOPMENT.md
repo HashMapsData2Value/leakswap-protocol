@@ -29,10 +29,10 @@ ASA swaps. Existing ALGO contracts and signed agreements remain unchanged.
 
 Curated beta swap agreements admit only these exact network/asset combinations:
 
-| Network | Symbol  | Asset ID  | Decimals |
-| ------- | ------- | --------- | -------- |
-| Mainnet | USDC    | 31566704  | 6        |
-| Testnet | USDC    | 10458941  | 6        |
+| Network | Symbol | Asset ID | Decimals |
+| ------- | ------ | -------- | -------- |
+| Mainnet | USDC   | 31566704 | 6        |
+| Testnet | USDC   | 10458941 | 6        |
 
 The contract verifies the network genesis hash, asset ID, precision, and default
 freeze setting. A matching ticker alone does not establish identity. The table

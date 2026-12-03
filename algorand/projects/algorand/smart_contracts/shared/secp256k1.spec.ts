@@ -473,9 +473,7 @@ for (const variant of ['ALGO', 'ASA'] as const) {
           it(`${network} only accepts its curated asset: ${assetId}`, () => {
             const create = () => fixture(1n, undefined, undefined, 1000, 2000, network, assetId)
             const allowed =
-              network === 'mainnet'
-                ? [31566704].includes(assetId)
-                : network === 'testnet' && assetId === 10458941
+              network === 'mainnet' ? [31566704].includes(assetId) : network === 'testnet' && assetId === 10458941
             if (allowed) expect(create).not.toThrow()
             else expect(create).toThrowError(new Error('Asset is not curated on this network'))
           })

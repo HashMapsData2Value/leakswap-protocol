@@ -3,7 +3,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
-export function generateAsaFixture({ assetId, feeRecipient, curve = 'ed25519', outputPath = 'tests/fixtures/asa_localnet.algo.ts' } = {}) {
+export function generateAsaFixture({
+  assetId,
+  feeRecipient,
+  curve = 'ed25519',
+  outputPath = 'tests/fixtures/asa_localnet.algo.ts',
+} = {}) {
   assert.ok(['ed25519', 'secp256k1'].includes(curve), 'Unsupported ASA fixture curve')
   if (assetId !== undefined) assert.match(String(assetId), /^[1-9][0-9]*$/)
   if (feeRecipient !== undefined) assert.match(feeRecipient, /^[A-Z2-7]{58}$/)
@@ -41,7 +46,9 @@ export function generateAsaFixture({ assetId, feeRecipient, curve = 'ed25519', o
             node,
             node.modifiers,
             node.importClause,
-            factory.createStringLiteral(relative(dirname(resolve(outputPath)), resolve(dirname(sourcePath), node.moduleSpecifier.text))),
+            factory.createStringLiteral(
+              relative(dirname(resolve(outputPath)), resolve(dirname(sourcePath), node.moduleSpecifier.text)),
+            ),
             node.attributes,
           )
         }

@@ -26,7 +26,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 
 export async function runIsolatedAvm(suite, secp256k1Only = false, runCrossChain, { asaSecp256k1 = false } = {}) {
-  let { genPrivateSpendKey, getPK, hexToUint8Array, leakySign, extractScalarFromLeakySignature } = require('leakswap-utils')
+  let {
+    genPrivateSpendKey,
+    getPK,
+    hexToUint8Array,
+    leakySign,
+    extractScalarFromLeakySignature,
+  } = require('leakswap-utils')
   if (asaSecp256k1) {
     const sharedRequire = createRequire(resolve('../../../leakswap-utils/package.json'))
     const crypto = sharedRequire('./dist/secp256k1.js')
@@ -39,8 +45,10 @@ export async function runIsolatedAvm(suite, secp256k1Only = false, runCrossChain
       }
     }
     getPK = crypto.getSecp256k1PublicKey
-    leakySign = (message, privateKey) => crypto.leakySignSecp256k1(crypto.secp256k1SettlementDigest(message), privateKey)
-    extractScalarFromLeakySignature = (signature, message, publicKey) => crypto.extractScalarFromLeakySecp256k1Signature(signature, crypto.secp256k1SettlementDigest(message), publicKey)
+    leakySign = (message, privateKey) =>
+      crypto.leakySignSecp256k1(crypto.secp256k1SettlementDigest(message), privateKey)
+    extractScalarFromLeakySignature = (signature, message, publicKey) =>
+      crypto.extractScalarFromLeakySecp256k1Signature(signature, crypto.secp256k1SettlementDigest(message), publicKey)
   }
   const directory = mkdtempSync(resolve(tmpdir(), 'leakswap-asa-avm-'))
   const container = `leakswap-asa-${randomUUID()}`
@@ -55,10 +63,14 @@ export async function runIsolatedAvm(suite, secp256k1Only = false, runCrossChain
   }
   try {
     execFileSync('docker', ['image', 'inspect', image], { stdio: 'ignore' })
-    const fixturePath = asaSecp256k1 ? 'tests/fixtures/asa_secp256k1_localnet.algo.ts' : 'tests/fixtures/asa_localnet.algo.ts'
+    const fixturePath = asaSecp256k1
+      ? 'tests/fixtures/asa_secp256k1_localnet.algo.ts'
+      : 'tests/fixtures/asa_localnet.algo.ts'
     generateAsaFixture({ curve: asaSecp256k1 ? 'secp256k1' : 'ed25519', outputPath: fixturePath })
     const production = compile(
-      asaSecp256k1 ? 'smart_contracts/leak_swap_asa_secp256k1/contract.algo.ts' : 'smart_contracts/leak_swap_asa/contract.algo.ts',
+      asaSecp256k1
+        ? 'smart_contracts/leak_swap_asa_secp256k1/contract.algo.ts'
+        : 'smart_contracts/leak_swap_asa/contract.algo.ts',
       'production',
       asaSecp256k1 ? 'AsaLeakSwapSecp256k1' : 'AsaLeakSwap',
     )
@@ -174,7 +186,17 @@ export async function runIsolatedAvm(suite, secp256k1Only = false, runCrossChain
     async function params(fee = 1000n) {
       return { ...(await algod.getTransactionParams().do()), flatFee: true, fee }
     }
-    if (runCrossChain) return await runCrossChain({ algod, algosdk, dispenser, send, params, compile, directory, endpoint: { server: 'http://127.0.0.1', port: Number(ports['8080/tcp'][0].HostPort), token } })
+    if (runCrossChain)
+      return await runCrossChain({
+        algod,
+        algosdk,
+        dispenser,
+        send,
+        params,
+        compile,
+        directory,
+        endpoint: { server: 'http://127.0.0.1', port: Number(ports['8080/tcp'][0].HostPort), token },
+      })
     if (secp256k1Only) {
       const sharedRequire = createRequire(resolve('../../../leakswap-utils/package.json'))
       const {
@@ -514,7 +536,8 @@ export async function runIsolatedAvm(suite, secp256k1Only = false, runCrossChain
       })
       await composer.execute(algod, 4)
     }
-    const settlementFee = (method, withOptIn) => asaSecp256k1 ? (method === 'claim' ? 9000n : 8000n) + (withOptIn ? 1000n : 0n) : 12_000n
+    const settlementFee = (method, withOptIn) =>
+      asaSecp256k1 ? (method === 'claim' ? 9000n : 8000n) + (withOptIn ? 1000n : 0n) : 12_000n
     async function settle(state, method, withOptIn, wrongAsset = false) {
       const recipient = method === 'claim' ? state.xin : state.ali
       const signature = leakySign(state.appAddress.publicKey, method === 'claim' ? state.xinSecret : state.aliSecret)
